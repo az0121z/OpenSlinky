@@ -89,8 +89,10 @@ extern "C" void auto_clicker_tick(Hook *hook) {
     auto_clicker_rotation_at_last_tick = get_entity_rotation(ctx->jvm, ctx->player);
     if (ptr_to_no_hit_delay_module_descriptor[0x14])
         return;
-    // Remove Minecraft's 10-tick wait after a missed click.
-    java_set_minecraft_left_click_counter(ctx->jvm, ctx->minecraft, 0);
+    // CHANGED: only remove Minecraft's 10-tick wait after a missed click when we are
+    // actually on an entity, so whiffs look vanilla instead of always firing at full rate.
+    if (auto_clicker_hit_type_under_crosshair == 2)
+        java_set_minecraft_left_click_counter(ctx->jvm, ctx->minecraft, 0);
 }
 
 extern "C" void auto_clicker_on_player_update(Hook *hook) {
@@ -161,6 +163,10 @@ static float press_duration(Ctx *ctx) {
         delay = 0.5f / cps;   // half a click down, half up
         auto_clicker_extra_burst_clicks(&delay, aim_bonus(ctx));
     }
+    // CHANGED: slow down 10-25% while there is no entity under the crosshair, like a human
+    // recovering from a whiff. Clicks used to be completely independent of hits.
+    if (auto_clicker_hit_type_under_crosshair != 2)
+        delay *= random_rotation(rot_make_floats(1.10f, 1.25f));
     return delay;
 }
 

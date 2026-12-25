@@ -49,6 +49,7 @@ FN(Range, rot_make_floats, (float lo, float hi));
 FN(float, walk_update, (void *state, Range r, double p));        // next value of a random walk
 FN(unsigned char, walk_should_change, (void *state, Range r, double p));
 FN(float, random_rotation, (Range r));                           // random value in the range
+FN(unsigned char, random_chance, (float chance));                // CHANGED: for the skip roll
 extern "C" void sprint_reset_press_key(Ctx *ctx, unsigned char on);
 
 extern "C" void sprint_reset_on_player_update(Hook *hook) {
@@ -120,6 +121,11 @@ extern "C" void sprint_reset_on_player_update(Hook *hook) {
             return;
         if (sprint_reset_require_weapon_value == 1 && !is_holding_accepted_weapon(ctx->jvm, ctx->player))
             return;
+        // CHANGED: skip ~15% of hits. Humans miss resets; resetting on every single hit is a tell.
+        if (sprint_reset_randomize_value == 1 && random_chance(0.15f) == 1) {
+            sprint_reset_hit_seen = 0;
+            return;
+        }
         sprint_reset_countdown = delay + sprint_reset_countdown;
         sprint_reset_stage = STAGE_WAITING;
     }

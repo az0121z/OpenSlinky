@@ -362,7 +362,9 @@ extern "C" void aim_assist_frame(FrameEvt *h) {
 
     if (!update_rotation_priority_peak(100))
         return;
-    if (!aim_assist_aiming && aim_assist_mode == 3)
+    // CHANGED: claim the rotation for every mode, not only mode 3. Modes 0-2 were
+    // accumulating an offset that nothing ever applied.
+    if (!aim_assist_aiming)
         aim_assist_aiming = 1;
     if (aim_assist_aiming && !is_silent_rotation_active())
         return;

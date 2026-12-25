@@ -244,6 +244,8 @@ extern "C" void set_rotation_active(void *jvm, void *object, bool render) {
     silent_rotation_offset.pitch = pitch - dy;
     if (dx == 0.0f && dy == 0.0f) return;
     Rot rotation = rot_add(get_entity_rotation(jvm, object), Rot{dx, dy});
+    // CHANGED: clamp the pitch to vanilla's range instead of letting it accumulate past it.
+    rotation.pitch = rotation.pitch > 90.0f ? 90.0f : (rotation.pitch < -90.0f ? -90.0f : rotation.pitch);
     set_entity_rotation(jvm, object, rotation);
     set_entity_prev_rotation(jvm, object, rotation);
     if (!render) return;
@@ -328,7 +330,10 @@ extern "C" void apply_player_rotation(Ctx *ctx, bool on, unsigned char moveFix, 
     Rot *src = use_target_rotation ? &render_rotation : &silent_rotation_current;
     float yaw = src->yaw, pitch = src->pitch;
     float cur = get_entity_rotation(ctx->jvm, ctx->player).yaw;
-    Rot rotation = {wrap_angle(yaw - cur) + cur, pitch};
+    // CHANGED: normalize the yaw to [-180, 180) instead of leaving it in (-360, 360).
+    (void)cur;
+    Rot rotation = {wrap_angle(yaw), pitch};
+    rotation.pitch = pitch > 90.0f ? 90.0f : (pitch < -90.0f ? -90.0f : pitch);
     set_entity_rotation(ctx->jvm, ctx->player, rotation);
     set_entity_prev_rotation(ctx->jvm, ctx->player, rotation);
     java_entity_player_sp_prev_render_arm_pitch(ctx->jvm, ctx->player, rotation);

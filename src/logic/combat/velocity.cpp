@@ -105,6 +105,7 @@ FN(int, java_get_entity_ticks_existed, (void *jvm, void *entity));
 FN(int, java_get_entity_living_base_last_attacker_time, (void *jvm, void *entity_living_base));   // tick of our last attack
 FN(Range, rot_make_floats, (float lo, float hi));
 FN(unsigned char, walk_should_change, (void *state, Range r, double p));                   // random yes/no
+FN(float, random_rotation, (Range r));                                                     // CHANGED: random value in the range
 FN(unsigned char, java_get_entity_on_ground, (void *jvm, void *entity));
 FN(Vec3, java_get_entity_motion_x, (void *jvm, void *entity));
 FN(void, java_set_entity_motion_x, (void *jvm, void *entity, Vec3 value));
@@ -320,9 +321,13 @@ static void reduce_after_delay(Ctx *ctx) {
             return;
     }
     Vec3 motion = java_get_entity_motion_x(ctx->jvm, ctx->player);
+    // CHANGED: jitter the amount per hit (+-8%) so the knockback ratio is a spread, not one spike.
     double amount = velocity_reduce_amount;
+    amount *= (double)(1.0f + random_rotation(rot_make_floats(-0.08f, 0.08f)));
     motion.x *= amount;
     motion.z *= amount;
+    // CHANGED: keep a sliver of vertical so the y axis is not perfectly untouched.
+    motion.y *= 0.97;
     java_set_entity_motion_x(ctx->jvm, ctx->player, motion);
 }
 
