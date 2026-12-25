@@ -12,6 +12,9 @@
 //   criticals_on_frame        every frame: change the game speed (timer mode)
 //   criticals_on_packet_sent  every movement packet: hold it back (packet mode)
 //   criticals_on_toggle       module switched off: restore the game speed
+//
+// Both modes are clamped to what an anticheat still accepts: holding movement packets
+// is blink, and changing the timer is a timer manipulation, so neither may run long.
 #include "slinky/engine.h"
 
 struct Vec3 { double x, y, z; };
@@ -49,6 +52,14 @@ extern "C" unsigned char criticals_require_weapon_value;       // "require_weapo
 extern "C" float criticals_timer_speed_value;                  // "timer_speed": game speed while falling (timer mode)
 extern "C" float criticals_boost_value;                        // "boost": max ticks to catch up afterwards
 
+// ---- clamp ceilings ----
+// Holding movement packets longer than this reads as blink on top of the crit.
+static const float kMaxDelayCeiling = 50.0f;
+// Timer balance: slower than this and the tick interval stops looking vanilla.
+static const float kSlowestTimer    = 0.98f;
+// Catching up more than two ticks at once is its own timer spike.
+static const float kMaxBoost        = 2.0f;
+
 // ---- module state ----
 extern "C" char criticals_module_descriptor[];
 // Shared with the network thread, so read/written atomically.
@@ -83,6 +94,20 @@ FN(void *, java_jni_is_instance_of_c03_packet_player, (void *ctx, void *event));
 FN(unsigned char, java_get_c03_packet_player_moving, (void *ctx, void *c03_packet_player));   // contains a position
 FN(double, java_get_c03_packet_player_b, (void *ctx, void *c03_packet_player));            // its y
 FN(unsigned char, java_get_c03_packet_player_on_ground, (void *ctx, void *c03_packet_player));
+
+static float clamp_delay(void) {
+    float d = criticals_max_delay_value;
+    if (d < 0.0f) d = 0.0f;
+    if (d > kMaxDelayCeiling) d = kMaxDelayCeiling;
+    return d;
+}
+
+static float clamp_speed(void) {
+    float s = criticals_timer_speed_value;
+    if (s > 1.0f) s = 1.0f;
+    if (s < kSlowestTimer) s = kSlowestTimer;
+    return s;
+}
 
 // Every tick: should the module help right now?
 static bool should_act(Ctx *ctx) {
@@ -120,7 +145,7 @@ extern "C" void criticals_on_tick(Hook *hook) {
 
     if (criticals_mode == MODE_PACKET) {
         __atomic_exchange_n(&criticals_packet_mode_armed, (unsigned char)act, __ATOMIC_SEQ_CST);
-        __atomic_exchange_n(&criticals_packet_delay, (unsigned short)(int)criticals_max_delay_value, __ATOMIC_SEQ_CST);
+        __atomic_exchange_n(&criticals_packet_delay, (unsigned short)(int)clamp_delay(), __ATOMIC_SEQ_CST);
         criticals_timer_mode_armed = 0;
         return;
     }
@@ -147,13 +172,17 @@ extern "C" void criticals_on_frame(TimerHook *hook) {
 
     if (criticals_timer_mode_armed == 1) {
         // Slow the game down, and remember how many ticks we lose (up to "boost").
-        java_set_timer_timer_speed(ctx->jvm, timer, criticals_timer_speed_value);
+        float speed = clamp_speed();
+        java_set_timer_timer_speed(ctx->jvm, timer, speed);
         criticals_timer_modified = 1;
         double ticks_this_frame = hook->dt * 20.0;
-        double lost = (double)(1.0f - criticals_timer_speed_value) * ticks_this_frame + criticals_accumulated_boost;
+        double lost = (double)(1.0f - speed) * ticks_this_frame + criticals_accumulated_boost;
         criticals_accumulated_boost = lost;
-        if (lost > (double)criticals_boost_value)
-            criticals_accumulated_boost = criticals_boost_value;
+        float boost = criticals_boost_value;
+        if (boost > kMaxBoost) boost = kMaxBoost;
+        if (boost < 0.0f) boost = 0.0f;
+        if (lost > (double)boost)
+            criticals_accumulated_boost = (double)boost;
         return;
     }
 
@@ -183,10 +212,11 @@ extern "C" void criticals_on_packet_sent(PktHook *hook) {
 
         // While falling, allow holding packets a bit longer each time (1/5 of the max), up to the max.
         int hold = 0;
+        int max_delay = (int)__atomic_load_n(&criticals_packet_delay, __ATOMIC_SEQ_CST);
         if ((__atomic_load_n(&criticals_packet_mode_armed, __ATOMIC_SEQ_CST) & 1) && (criticals_falling & 1)) {
-            hold = __atomic_load_n(&criticals_packet_delay, __ATOMIC_SEQ_CST) / 5 + criticals_current_hold_budget;
-            if (hold > (int)__atomic_load_n(&criticals_packet_delay, __ATOMIC_SEQ_CST))
-                hold = __atomic_load_n(&criticals_packet_delay, __ATOMIC_SEQ_CST);
+            hold = max_delay / 5 + criticals_current_hold_budget;
+            if (hold > max_delay)
+                hold = max_delay;
         }
         criticals_current_hold_budget = hold;
         criticals_last_y = y;

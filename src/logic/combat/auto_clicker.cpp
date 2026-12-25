@@ -10,6 +10,9 @@
 //   auto_clicker_on_player_update  every player tick: what is under the crosshair
 //   auto_clicker_on_frame          every frame: send presses / releases when they are due
 //   auto_clicker_extra_burst_clicks  helper: occasional bursts of faster clicks
+//
+// CPS is capped: the base rate is held at or below the ceiling, and the final interval has
+// a floor, so neither the noise nor a burst can push the click rate into flagged territory.
 #include "slinky/engine.h"
 
 struct Rot { float yaw, pitch; };
@@ -32,6 +35,14 @@ extern "C" unsigned char auto_clicker_require_weapon_value;    // "require_weapo
 extern "C" unsigned char auto_clicker_pause_when_using_setting;    // "pause_when_using"
 extern "C" unsigned char auto_clicker_allow_inventory;         // "inventory_fill"
 extern "C" unsigned char auto_clicker_inventory_random_delay_setting;   // "inventory_random_delay"
+
+// ---- anticheat ceilings ----
+// Above this the click rate is a standing flag on a 1.8 anticheat.
+static const float kMaxCps = 12.0f;
+// Noise and bursts may touch this, briefly, but never below it.
+static const float kHardCps = 14.0f;
+static const float kPattern0Floor = 0.5f / kHardCps;          // half a click cycle
+static const float kPattern1Floor = 1.0f / kHardCps - 0.014f; // full cycle
 
 // ---- module state ----
 extern "C" Rot auto_clicker_rotation_at_last_tick;
@@ -82,6 +93,9 @@ static int auto_clicker_attack_key;
 
 extern "C" void auto_clicker_tick(Hook *hook) {
     Ctx *ctx = hook->ctx;
+    // CHANGED: hold the CPS setting under the ceiling so the GUI cannot be left above it.
+    if (auto_clicker_cps_setting > kMaxCps) auto_clicker_cps_setting = kMaxCps;
+    if (auto_clicker_cps_setting < 1.0f) auto_clicker_cps_setting = 1.0f;
     auto_clicker_attack_key = get_event_key(ctx->jvm, java_get_game_settings_attack_key(ctx->jvm, get_game_settings(ctx->jvm, ctx->minecraft)));
     auto_clicker_attack_bound_mouse = auto_clicker_attack_key == KEY_RIGHT_MOUSE;
     if (ctx->in_game != 1)
@@ -139,6 +153,9 @@ static float aim_bonus(Ctx *ctx) {
 // Seconds the button stays down after a press (the release takes the same time).
 static float press_duration(Ctx *ctx) {
     float cps = auto_clicker_cps_setting;
+    // CHANGED: the ceiling also holds against the setting itself.
+    if (cps > kMaxCps) cps = kMaxCps;
+    if (cps < 1.0f) cps = 1.0f;
     if (auto_clicker_randomize_setting == 1) {
         // Slow drifts of +-10% and quick wobbles of +-5%, then gaussian noise of 20-30%.
         float noise_size = walk_update(auto_clicker_random_walk_1, rot_make_floats(0.2f, 0.3f), 30.0);
@@ -158,10 +175,14 @@ static float press_duration(Ctx *ctx) {
             delay = (float)(1.0 / (double)cps + -(double)0.014f);
             if (!auto_clicker_extra_burst_clicks(&delay, aim_bonus(ctx)))
                 auto_clicker_double_click_pending = random_chance((float)walk_should_change(auto_clicker_random_walk_5, rot_make_floats(0.94f, 0.97f), 30.0));
+            // CHANGED: floor the interval at the hard ceiling.
+            if (delay < kPattern1Floor) delay = kPattern1Floor;
         }
     } else {
         delay = 0.5f / cps;   // half a click down, half up
         auto_clicker_extra_burst_clicks(&delay, aim_bonus(ctx));
+        // CHANGED: same floor on the half cycle.
+        if (delay < kPattern0Floor) delay = kPattern0Floor;
     }
     // CHANGED: slow down 10-25% while there is no entity under the crosshair, like a human
     // recovering from a whiff. Clicks used to be completely independent of hits.

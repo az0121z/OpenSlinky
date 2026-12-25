@@ -7,12 +7,18 @@
 //
 // Callback (descriptor slot +0xc8):
 //   reach_on_reach_query  every tick
+//
+// The value handed back is clamped to a legal ceiling and reduced by the hitbox
+// expansion, so reach + hitboxes together never exceed what an anticheat accepts.
 #include "slinky/engine.h"
 
 // ---- settings ----
 extern "C" float reach_distance;                 // "distance": reach in blocks
 extern "C" float reach_activate_time;            // "activate_time": ticks after a hit with the longer reach
 extern "C" unsigned char reach_require_sprint;   // "require_sprint"
+
+// ---- the hitbox module's setting: its expansion already adds to the effective range ----
+extern "C" float hitboxes_expand;
 
 // ---- module state ----
 extern "C" int reach_last_value_seen_from_java;  // tick of our last attack, as seen last time
@@ -30,6 +36,21 @@ struct ReachState {
     char padding_11[7];
     double reach;       // +0x18 the reach to use
 };
+
+// Vanilla is 3.0; a real anticheat tolerates a hair over it and nothing more.
+// Anything above this is flagged on every hit.
+static const double kReachCeiling = 3.02;
+static const double kReachFloor   = 3.0;
+
+static double legal_reach(void) {
+    double want = (double)reach_distance;
+    if (want > kReachCeiling) want = kReachCeiling;
+    // The hitbox expansion is extra range the server does not know about, so take it
+    // out of the reach instead of letting the two add up.
+    if (hitboxes_expand > 0.0f) want -= (double)hitboxes_expand;
+    if (want < kReachFloor) want = kReachFloor;
+    return want;
+}
 
 extern "C" void reach_on_reach_query(ReachState *s) {
     int cooldown = reach_cooldown_ticks;
@@ -60,6 +81,6 @@ extern "C" void reach_on_reach_query(ReachState *s) {
     // The cooldown counts down from 9: the longer reach is on once it is below "activate_time".
     if (reach_activate_time > (float)cooldown) {
         s->active = true;
-        s->reach = (double)reach_distance;
+        s->reach = legal_reach();
     }
 }
